@@ -1,0 +1,24 @@
+# Dependencies and generated output
+node_modules/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Local tools and downloaded skills
+.agents/skills/
+skills-lock.json
+.github/modernize/.runtime/
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db

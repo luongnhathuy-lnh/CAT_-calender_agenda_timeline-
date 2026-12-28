@@ -1,0 +1,237 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-slate-50: #f8f6f1;
+  --color-slate-100: #f0ede6;
+  --color-slate-200: #e4dfd5;
+  --color-slate-300: #d3ccbf;
+  --color-slate-400: #9a9185;
+  --color-slate-500: #756d62;
+  --color-slate-600: #595248;
+  --color-slate-700: #423c34;
+  --color-slate-800: #302b25;
+  --color-slate-900: #221e1a;
+  --color-slate-950: #171411;
+
+  --color-indigo-50: #f8eee8;
+  --color-indigo-100: #f1ddd2;
+  --color-indigo-200: #e5c1b0;
+  --color-indigo-300: #d89c82;
+  --color-indigo-400: #cc795c;
+  --color-indigo-500: #bd5b3e;
+  --color-indigo-600: #a9472f;
+  --color-indigo-700: #8e3b2a;
+  --color-indigo-800: #703125;
+  --color-indigo-900: #56281f;
+
+  --radius-2xl: 1rem;
+  --radius-xl: 0.75rem;
+}
+
+@layer base {
+  :root {
+    font-family: 'Inter', 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    color-scheme: light;
+    --app-bg: #f8f6f1;
+    --app-surface: #fffefa;
+    --app-surface-muted: #f2efe9;
+    --app-ink: #28231e;
+    --app-ink-muted: #756d62;
+    --app-line: #e4dfd5;
+    --app-accent: #a9472f;
+    --scrollbar-track: transparent;
+    --scrollbar-thumb: #cfc7bb;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  :root.dark {
+    color-scheme: dark;
+    --app-bg: #191714;
+    --app-surface: #24211d;
+    --app-surface-muted: #302c27;
+    --app-ink: #f4efe7;
+    --app-ink-muted: #b6ad9f;
+    --app-line: #3d3831;
+    --app-accent: #df896c;
+    --scrollbar-thumb: #575047;
+  }
+
+  body {
+    background-color: var(--app-bg);
+    color: var(--app-ink);
+  }
+
+  .font-mono-time {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--app-accent);
+    outline-offset: 3px;
+  }
+}
+
+:where(.shadow-xs, .shadow-2xs, .shadow-sm, .shadow, .shadow-md, .shadow-lg, .shadow-xl, .shadow-2xl) {
+  box-shadow: none !important;
+}
+
+.skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 100;
+  transform: translateY(-180%);
+  border: 1px solid var(--app-line);
+  border-radius: 0.5rem;
+  background: var(--app-surface);
+  color: var(--app-ink);
+  padding: 0.625rem 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+:root.dark .bg-white,
+:root.dark .bg-white\/85 {
+  background-color: var(--app-surface);
+}
+
+:root.dark .bg-slate-50,
+:root.dark .bg-slate-50\/70,
+:root.dark .bg-slate-50\/80 {
+  background-color: var(--app-bg);
+}
+
+:root.dark .bg-slate-100 {
+  background-color: var(--app-surface-muted);
+}
+
+:root.dark .text-slate-900,
+:root.dark .text-slate-800 {
+  color: var(--app-ink);
+}
+
+:root.dark .text-slate-700,
+:root.dark .text-slate-600,
+:root.dark .text-slate-500 {
+  color: var(--app-ink-muted);
+}
+
+:root.dark .border-slate-200,
+:root.dark .border-slate-100 {
+  border-color: var(--app-line);
+}
+
+:root.dark .bg-indigo-50,
+:root.dark .bg-indigo-50\/60,
+:root.dark .bg-indigo-50\/35 {
+  background-color: color-mix(in srgb, var(--app-accent) 15%, var(--app-surface));
+}
+
+:root.dark .text-indigo-700 {
+  color: #e8a68f;
+}
+
+:root.dark .bg-amber-50,
+:root.dark .bg-amber-50\/80 {
+  background-color: #342b1e;
+}
+
+:root.dark .border-amber-200,
+:root.dark .border-amber-100 {
+  border-color: #625035;
+}
+
+:root.dark .text-amber-900,
+:root.dark .text-amber-800 {
+  color: #f5d28b;
+}
+
+:root.dark .bg-rose-50 {
+  background-color: #382321;
+}
+
+:root.dark .border-rose-200 {
+  border-color: #65403a;
+}
+
+:root.dark .hover\:bg-slate-50:hover,
+:root.dark .hover\:bg-slate-50\/70:hover,
+:root.dark .hover\:bg-slate-100:hover,
+:root.dark .hover\:bg-slate-100\/80:hover,
+:root.dark .hover\:bg-slate-100\/70:hover {
+  background-color: var(--app-surface-muted);
+}
+
+:root.dark .hover\:text-slate-900:hover,
+:root.dark .hover\:text-slate-800:hover {
+  color: var(--app-ink);
+}
+
+.sakuga-press {
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 180ms ease;
+}
+
+.sakuga-press:active {
+  transform: scale(0.97, 0.94);
+}
+
+.sakuga-arrive {
+  animation: sakuga-arrive 320ms cubic-bezier(0.2, 0.9, 0.25, 1.15) both;
+}
+
+@keyframes sakuga-arrive {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96, 1.03);
+  }
+
+  68% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.01, 0.99);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Custom subtle scrollbars for calendar time grids */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cfc7bb;
+  border-radius: 9999px;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: #575047;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #aaa194;
+}

@@ -1,0 +1,35 @@
+import Fastify, { FastifyInstance } from 'fastify';
+import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
+import { env } from './config/env.js';
+import { authRoutes } from './modules/auth/index.js';
+import { appointmentRoutes } from './modules/appointments/index.js';
+import { notificationRoutes } from './modules/notifications/index.js';
+
+export interface AppDeps {
+  onPasswordResetToken?: (email: string, token: string) => void | Promise<void>;
+}
+
+export async function buildApp(deps: AppDeps = {}): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: env.NODE_ENV !== 'test',
+  });
+
+  await app.register(cors, {
+    origin: env.CORS_ORIGIN,
+    credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  });
+
+  await app.register(cookie);
+
+  app.get('/api/health', async () => {
+    return { status: 'ok', service: 'cat-api' };
+  });
+
+  await app.register(authRoutes, { prefix: '/api', deps });
+  await app.register(appointmentRoutes, { prefix: '/api' });
+  await app.register(notificationRoutes, { prefix: '/api' });
+
+  return app;
+}

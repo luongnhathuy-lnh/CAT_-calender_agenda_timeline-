@@ -1,0 +1,221 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AppointmentCategory {
+  meeting
+  work
+  personal
+  health
+  other
+}
+
+enum AppointmentStatus {
+  scheduled
+  completed
+  cancelled
+}
+
+enum RecurrenceFrequency {
+  none
+  daily
+  weekly
+  monthly
+}
+
+enum RecurrenceEndType {
+  never
+  after_count
+  on_date
+}
+
+enum ReminderChannel {
+  push
+  email
+  both
+}
+
+enum ReminderStatus {
+  pending
+  processing
+  sent
+  failed
+  cancelled
+}
+
+enum DevicePlatform {
+  web
+  mobile
+}
+
+enum DigestStatus {
+  sent
+  skipped_empty
+  failed
+}
+
+enum InAppNotificationType {
+  morning_digest
+  reminder
+  system
+}
+
+model User {
+  id            String   @id @default(uuid()) @db.Uuid
+  email         String   @unique
+  password_hash String
+  full_name     String
+  timezone      String   @default("Asia/Ho_Chi_Minh")
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime @updatedAt @db.Timestamptz(6)
+
+  refresh_tokens        RefreshToken[]
+  password_reset_tokens PasswordResetToken[]
+  appointments          Appointment[]
+  notification_setting  NotificationSetting?
+  registered_devices    RegisteredDevice[]
+  digest_dispatch_logs  DigestDispatchLog[]
+  in_app_notifications  InAppNotification[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  user_id    String    @db.Uuid
+  token_hash String    @unique
+  expires_at DateTime  @db.Timestamptz(6)
+  revoked_at DateTime? @db.Timestamptz(6)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  user_id    String    @db.Uuid
+  token_hash String    @unique
+  expires_at DateTime  @db.Timestamptz(6)
+  used_at    DateTime? @db.Timestamptz(6)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("password_reset_tokens")
+}
+
+model Appointment {
+  id                   String              @id @default(uuid()) @db.Uuid
+  user_id              String              @db.Uuid
+  series_id            String?             @db.Uuid
+  title                String
+  description          String              @default("")
+  location             String              @default("")
+  start_time           DateTime            @db.Timestamptz(6)
+  end_time             DateTime            @db.Timestamptz(6)
+  category             AppointmentCategory @default(other)
+  status               AppointmentStatus   @default(scheduled)
+  recurrence_frequency RecurrenceFrequency @default(none)
+  recurrence_interval  Int                 @default(1)
+  recurrence_end_type  RecurrenceEndType   @default(never)
+  recurrence_count     Int?
+  recurrence_end_date  String?
+  created_at           DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime            @updatedAt @db.Timestamptz(6)
+
+  user      User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  reminders Reminder[]
+
+  @@index([user_id, status, start_time])
+  @@index([series_id])
+  @@map("appointments")
+}
+
+model Reminder {
+  id             String          @id @default(uuid()) @db.Uuid
+  appointment_id String          @db.Uuid
+  offset_minutes Int
+  remind_at      DateTime        @db.Timestamptz(6)
+  channel        ReminderChannel @default(both)
+  status         ReminderStatus  @default(pending)
+  retry_count    Int             @default(0)
+  sent_at        DateTime?       @db.Timestamptz(6)
+  created_at     DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime        @updatedAt @db.Timestamptz(6)
+
+  appointment Appointment @relation(fields: [appointment_id], references: [id], onDelete: Cascade)
+
+  @@index([status, remind_at])
+  @@index([appointment_id])
+  @@map("reminders")
+}
+
+model NotificationSetting {
+  id                      String   @id @default(uuid()) @db.Uuid
+  user_id                 String   @unique @db.Uuid
+  morning_summary_enabled Boolean  @default(true)
+  morning_summary_time    String   @default("07:00")
+  push_enabled            Boolean  @default(true)
+  email_enabled           Boolean  @default(true)
+  updated_at              DateTime @updatedAt @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@map("notification_settings")
+}
+
+model RegisteredDevice {
+  id            String         @id @default(uuid()) @db.Uuid
+  user_id       String         @db.Uuid
+  name          String
+  platform      DevicePlatform @default(web)
+  endpoint      String?
+  p256dh        String?
+  auth          String?
+  token_preview String
+  registered_at DateTime       @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("registered_devices")
+}
+
+model DigestDispatchLog {
+  id         String       @id @default(uuid()) @db.Uuid
+  user_id    String       @db.Uuid
+  local_date String
+  channel    String
+  status     DigestStatus
+  created_at DateTime     @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, local_date])
+  @@map("digest_dispatch_logs")
+}
+
+model InAppNotification {
+  id             String                @id @default(uuid()) @db.Uuid
+  user_id        String                @db.Uuid
+  type           InAppNotificationType
+  title          String
+  body           String
+  appointment_id String?               @db.Uuid
+  read           Boolean               @default(false)
+  created_at     DateTime              @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id, read, created_at])
+  @@map("in_app_notifications")
+}

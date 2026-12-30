@@ -18,6 +18,6 @@ describe('Healthcheck API', () => {
     });
 
     assert.equal(res.statusCode, 200);
-    assert.deepEqual(res.json(), { status: 'ok', service: 'cat-api' });
+    assert.deepEqual(res.json(), { status: 'ok', service: 'cat-api', db: 'connected' });
   });
 });

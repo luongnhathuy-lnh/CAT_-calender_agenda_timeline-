@@ -1,3 +1,4 @@
+import { prisma } from './db/prisma.js';
 import { runSchedulerTick } from './modules/scheduler/index.js';
 
 const TICK_INTERVAL_MS = 60_000;
@@ -10,14 +11,15 @@ async function startWorker() {
     void runSchedulerTick();
   }, TICK_INTERVAL_MS);
 
-  const shutdown = () => {
-    console.log('[worker] Shutting down...');
+  const shutdown = async (signal: string) => {
+    console.log(`[worker] Received ${signal}, shutting down gracefully...`);
     clearInterval(timer);
+    await prisma.$disconnect();
     process.exit(0);
   };
 
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
 }
 
 startWorker();

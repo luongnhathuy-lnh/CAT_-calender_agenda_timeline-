@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../../db/prisma.js';
+import { env } from '../../config/env.js';
 import { requireAuth } from '../../common/authGuard.js';
 
 const updateSettingsSchema = z.object({
@@ -138,6 +139,13 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(200).send(updated);
   });
 
+  app.get('/notifications/vapid-public-key', async (_request, reply) => {
+    if (!env.VAPID_PUBLIC_KEY) {
+      return reply.code(503).send({ message: 'Web Push VAPID public key is not configured' });
+    }
+    return reply.code(200).send({ public_key: env.VAPID_PUBLIC_KEY });
+  });
+
   app.get('/devices', { preHandler: requireAuth }, async (request, reply) => {
     const devices = await prisma.registeredDevice.findMany({
       where: { user_id: request.authUser!.id },
@@ -168,5 +176,22 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     });
 
     return reply.code(201).send(device);
+  });
+
+  app.delete('/devices/:id', { preHandler: requireAuth }, async (request, reply) => {
+    const param = uuidParamSchema.safeParse(request.params);
+    if (!param.success) {
+      return reply.code(404).send({ message: 'Device not found' });
+    }
+
+    const existing = await prisma.registeredDevice.findFirst({
+      where: { id: param.data.id, user_id: request.authUser!.id },
+    });
+    if (!existing) {
+      return reply.code(404).send({ message: 'Device not found' });
+    }
+
+    await prisma.registeredDevice.delete({ where: { id: existing.id } });
+    return reply.code(204).send();
   });
 }

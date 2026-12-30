@@ -1,8 +1,9 @@
 import nodemailer from 'nodemailer';
 import * as webpush from 'web-push';
 import { prisma } from '../../db/prisma.js';
-import { env } from '../../config/env.js';
+import { appBaseUrl, env } from '../../config/env.js';
 import type { EmailPayload, NotificationTransport, PushPayload } from './index.js';
+import { buildGenericCatEmail } from './emailTemplates.js';
 
 export interface PushSubscriptionInput {
   endpoint: string;
@@ -15,15 +16,6 @@ export interface PushSubscriptionInput {
 export interface RealTransportDeps {
   sendPushNotification?: (sub: PushSubscriptionInput, payload: string) => Promise<unknown>;
   sendMail?: (mail: { from: string; to: string; subject: string; text: string; html: string }) => Promise<unknown>;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 }
 
 export function createRealTransport(deps: RealTransportDeps = {}): NotificationTransport {
@@ -105,19 +97,18 @@ export function createRealTransport(deps: RealTransportDeps = {}): NotificationT
     },
 
     async sendEmail(payload: EmailPayload): Promise<void> {
-      // TODO (H-03): Upgrade this minimal text/HTML body to a branded CAT HTML template
-      // with deep-link buttons and EN/VI localization when reviewing email UX.
-      const html = `<div style="font-family:sans-serif;line-height:1.5">
-        <h2 style="margin:0 0 8px">${escapeHtml(payload.subject)}</h2>
-        <pre style="font-family:inherit;white-space:pre-wrap;margin:0">${escapeHtml(payload.text)}</pre>
-      </div>`;
+      const rendered = buildGenericCatEmail({
+        subject: payload.subject,
+        text: payload.text,
+        appUrl: appBaseUrl,
+      });
 
       const mail = {
         from: env.SMTP_FROM,
         to: payload.to,
-        subject: payload.subject,
-        text: payload.text,
-        html,
+        subject: rendered.subject,
+        text: rendered.text,
+        html: payload.html ?? rendered.html,
       };
 
       if (deps.sendMail) {

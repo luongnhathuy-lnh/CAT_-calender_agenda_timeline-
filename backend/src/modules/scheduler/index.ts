@@ -2,6 +2,8 @@ import { Appointment, NotificationSetting, Prisma, User } from '@prisma/client';
 import { prisma } from '../../db/prisma.js';
 import { renewRollingRecurrences } from './rollingWindow.js';
 import { createRealTransport } from './transport.js';
+import { buildMorningDigestEmail, buildReminderEmail } from './emailTemplates.js';
+import { appBaseUrl } from '../../config/env.js';
 
 export interface PushPayload {
   userId: string;
@@ -14,6 +16,7 @@ export interface EmailPayload {
   to: string;
   subject: string;
   text: string;
+  html?: string;
 }
 
 export interface NotificationTransport {
@@ -166,10 +169,18 @@ export async function processDueReminders(
           });
         }
         if ((rem.channel === 'email' || rem.channel === 'both') && emailAllowed) {
+          const email = buildReminderEmail({
+            title: appt.title,
+            offsetMinutes: rem.offset_minutes,
+            location: appt.location || undefined,
+            appointmentId: appt.id,
+            appUrl: appBaseUrl,
+          });
           await transport.sendEmail({
             to: user.email,
-            subject: `[CAT] ${title}`,
-            text: body,
+            subject: email.subject,
+            text: email.text,
+            html: email.html,
           });
         }
 
@@ -313,7 +324,17 @@ export async function processMorningDigests(
         channels.push('push');
       }
       if (setting.email_enabled) {
-        await transport.sendEmail({ to: user.email, subject: `[CAT] ${title}`, text: body });
+        const email = buildMorningDigestEmail({
+          localDate: group.localDate,
+          titles: todaysAppts.map((a) => a.title),
+          appUrl: appBaseUrl,
+        });
+        await transport.sendEmail({
+          to: user.email,
+          subject: email.subject,
+          text: email.text,
+          html: email.html,
+        });
         channels.push('email');
       }
 

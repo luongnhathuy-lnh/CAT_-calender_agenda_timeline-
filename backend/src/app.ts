@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import { env } from './config/env.js';
+import { prisma } from './db/prisma.js';
 import { authRoutes } from './modules/auth/index.js';
 import { appointmentRoutes } from './modules/appointments/index.js';
 import { notificationRoutes } from './modules/notifications/index.js';
@@ -32,8 +33,13 @@ export async function buildApp(deps: AppDeps = {}): Promise<FastifyInstance> {
 
   await app.register(cookie);
 
-  app.get('/api/health', async () => {
-    return { status: 'ok', service: 'cat-api' };
+  app.get('/api/health', async (_request, reply) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      return reply.code(200).send({ status: 'ok', service: 'cat-api', db: 'connected' });
+    } catch {
+      return reply.code(503).send({ status: 'error', service: 'cat-api', db: 'disconnected' });
+    }
   });
 
   await app.register(authRoutes, { prefix: '/api', deps });

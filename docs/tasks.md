@@ -97,3 +97,22 @@
 - [x] **T6.4 — Real Mail & Web Push Transport + API Lịch sử thông báo (`HB-04`, `HB-05`)**
   - **Test-first:** Test `410 Gone` tự xóa `registered_devices`, test lưu `in_app_notifications` khi Worker gửi xong, test `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `POST /api/notifications/read-all`.
   - **Implement:** Cài `web-push`, tách `scheduler/transport.ts` (Nodemailer + Web Push VAPID; *lưu ý `H-03`: tạm dùng nội dung text/HTML gọn sạch, nâng cấp template chi tiết sau*), thêm routes `/api/notifications/*` vào `modules/notifications/index.ts`.
+
+---
+
+## Phase 6.5 — Hoàn thiện 100% Backend Chuẩn Production (`spec-backend-completion.md`)
+
+- [ ] **T6.5.1 — Template Email HTML chuẩn CAT (`BC-01`, `H-03`)**
+  - Tách `backend/src/modules/scheduler/emailTemplates.ts` (Reminder, Morning Digest, Password Reset), escape HTML chống XSS, kèm nút mở nhanh lịch hẹn.
+  - Viết test kiểm tra output HTML & text cho cả 3 loại email.
+
+- [ ] **T6.5.2 — API VAPID Public Key & Xóa thiết bị Push (`BC-02`)**
+  - Thêm `GET /api/notifications/vapid-public-key` và `DELETE /api/devices/:id` (kiểm tra quyền sở hữu).
+  - Viết test tự động cho cả 2 endpoint.
+
+- [ ] **T6.5.3 — Sửa / Xóa cả chuỗi lịch lặp `scope=series` (`BC-03`)**
+  - Hỗ trợ `?scope=single|series` trên `PUT` & `DELETE /api/appointments/:id` + đồng bộ/hủy `pending` reminders.
+  - Viết test tự động cho sửa/xóa 1 buổi vs cả chuỗi tương lai.
+
+- [ ] **T6.5.4 — Production Readiness: DB Healthcheck, Secret Fail-Fast, Graceful Shutdown & Guide Deploy 0đ (`BC-04`)**
+  - Nâng cấp `GET /api/health` ping DB (`SELECT 1`), fail-fast nếu dùng JWT secret mặc định ở `production`, graceful shutdown trong `server.ts` & `worker.ts`, và tạo `docs/deploy-free-tier.md`.

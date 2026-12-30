@@ -68,6 +68,10 @@ const uuidParamSchema = z.object({
   id: z.string().uuid(),
 });
 
+const scopeQuerySchema = z.object({
+  scope: z.enum(['single', 'series']).default('single'),
+});
+
 export async function appointmentRoutes(app: FastifyInstance): Promise<void> {
   app.get('/appointments', { preHandler: requireAuth }, async (request, reply) => {
     const parsed = listQuerySchema.safeParse(request.query);
@@ -221,6 +225,9 @@ export async function appointmentRoutes(app: FastifyInstance): Promise<void> {
         .send({ message: 'Invalid update payload', issues: parsed.error.issues });
     }
 
+    const scopeParsed = scopeQuerySchema.safeParse(request.query);
+    const scope = scopeParsed.success ? scopeParsed.data.scope : 'single';
+
     const userId = request.authUser!.id;
     const existing = await prisma.appointment.findFirst({
       where: { id: param.data.id, user_id: userId },
@@ -239,6 +246,8 @@ export async function appointmentRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ message: 'end_time must be after start_time' });
     }
 
+    const startDeltaMs = nextStart.getTime() - existing.start_time.getTime();
+    const durationMs = nextEnd.getTime() - nextStart.getTime();
     const nextStatus = input.status ?? existing.status;
     const shouldResyncReminders =
       input.start_time !== undefined ||
@@ -252,6 +261,85 @@ export async function appointmentRoutes(app: FastifyInstance): Promise<void> {
     const nextOffsets = input.reminder_offsets ?? existingOffsets;
     const nextChannel =
       input.reminder_channel ?? existing.reminders[0]?.channel ?? 'both';
+
+    if (scope === 'series' && existing.series_id) {
+      const seriesTargets = await prisma.appointment.findMany({
+        where: {
+          user_id: userId,
+          series_id: existing.series_id,
+          status: 'scheduled',
+          start_time: { gte: existing.start_time },
+        },
+        orderBy: { start_time: 'asc' },
+      });
+
+      const updatedSeries = await prisma.$transaction(async (tx) => {
+        const updatedIds: string[] = [];
+        let primaryUpdated = null;
+
+        for (const item of seriesTargets) {
+          const itemNextStart =
+            input.start_time !== undefined
+              ? new Date(item.start_time.getTime() + startDeltaMs)
+              : item.start_time;
+          const itemNextEnd =
+            input.start_time !== undefined || input.end_time !== undefined
+              ? new Date(itemNextStart.getTime() + durationMs)
+              : item.end_time;
+
+          if (shouldResyncReminders) {
+            await tx.reminder.updateMany({
+              where: { appointment_id: item.id, status: 'pending' },
+              data: { status: 'cancelled' },
+            });
+
+            if (nextStatus === 'scheduled' && nextOffsets.length > 0) {
+              const newReminders = buildFutureReminders(itemNextStart, nextOffsets, nextChannel);
+              if (newReminders.length > 0) {
+                await tx.reminder.createMany({
+                  data: newReminders.map((r) => ({ ...r, appointment_id: item.id })),
+                });
+              }
+            }
+          }
+
+          const row = await tx.appointment.update({
+            where: { id: item.id },
+            data: {
+              ...(input.title !== undefined ? { title: input.title } : {}),
+              ...(input.description !== undefined ? { description: input.description } : {}),
+              ...(input.location !== undefined ? { location: input.location } : {}),
+              ...(input.start_time !== undefined ? { start_time: itemNextStart } : {}),
+              ...(input.start_time !== undefined || input.end_time !== undefined
+                ? { end_time: itemNextEnd }
+                : {}),
+              ...(input.category !== undefined ? { category: input.category } : {}),
+              ...(input.status !== undefined ? { status: nextStatus } : {}),
+            },
+            include: {
+              reminders: {
+                where: { status: { not: 'cancelled' } },
+                orderBy: { offset_minutes: 'asc' },
+              },
+            },
+          });
+
+          updatedIds.push(row.id);
+          if (row.id === existing.id) {
+            primaryUpdated = row;
+          }
+        }
+
+        return { primaryUpdated, updatedCount: updatedIds.length };
+      });
+
+      const responseRow = updatedSeries.primaryUpdated;
+      return reply.code(200).send({
+        ...(responseRow ? serializeAppointment(responseRow) : serializeAppointment(existing)),
+        updated_count: updatedSeries.updatedCount,
+        overlaps: [],
+      });
+    }
 
     const overlaps = await prisma.appointment.findMany({
       where: {
@@ -315,12 +403,42 @@ export async function appointmentRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ message: 'Appointment not found' });
     }
 
+    const scopeParsed = scopeQuerySchema.safeParse(request.query);
+    const scope = scopeParsed.success ? scopeParsed.data.scope : 'single';
+
     const existing = await prisma.appointment.findFirst({
       where: { id: param.data.id, user_id: request.authUser!.id },
     });
 
     if (!existing) {
       return reply.code(404).send({ message: 'Appointment not found' });
+    }
+
+    if (scope === 'series' && existing.series_id) {
+      await prisma.$transaction(async (tx) => {
+        const targets = await tx.appointment.findMany({
+          where: {
+            user_id: request.authUser!.id,
+            series_id: existing.series_id,
+            status: 'scheduled',
+            start_time: { gte: existing.start_time },
+          },
+          select: { id: true },
+        });
+        const targetIds = targets.map((t) => t.id);
+        if (targetIds.length === 0) return;
+
+        await tx.appointment.updateMany({
+          where: { id: { in: targetIds } },
+          data: { status: 'cancelled' },
+        });
+        await tx.reminder.updateMany({
+          where: { appointment_id: { in: targetIds }, status: 'pending' },
+          data: { status: 'cancelled' },
+        });
+      });
+
+      return reply.code(204).send();
     }
 
     await prisma.$transaction([

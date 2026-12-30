@@ -1,8 +1,12 @@
 import nodemailer from 'nodemailer';
 import { buildApp } from './app.js';
-import { env } from './config/env.js';
+import { appBaseUrl, env } from './config/env.js';
+import { prisma } from './db/prisma.js';
+import { buildPasswordResetEmail } from './modules/scheduler/emailTemplates.js';
 
 async function sendPasswordResetEmail(email: string, token: string): Promise<void> {
+  const rendered = buildPasswordResetEmail({ token, appUrl: appBaseUrl });
+
   if (env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS) {
     const transporter = nodemailer.createTransport({
       host: env.SMTP_HOST,
@@ -17,8 +21,9 @@ async function sendPasswordResetEmail(email: string, token: string): Promise<voi
     await transporter.sendMail({
       from: env.SMTP_FROM,
       to: email,
-      subject: '[CAT] Password Reset Token',
-      text: `Your CAT password reset token is:\n\n${token}\n\nThis token expires in 1 hour.`,
+      subject: rendered.subject,
+      text: rendered.text,
+      html: rendered.html,
     });
     return;
   }
@@ -30,6 +35,21 @@ async function start() {
   const app = await buildApp({
     onPasswordResetToken: sendPasswordResetEmail,
   });
+
+  const shutdown = async (signal: string) => {
+    app.log.info(`Received ${signal}, shutting down gracefully...`);
+    try {
+      await app.close();
+      await prisma.$disconnect();
+      process.exit(0);
+    } catch (err) {
+      app.log.error(err);
+      process.exit(1);
+    }
+  };
+
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
   try {
     await app.listen({ port: env.PORT, host: '0.0.0.0' });

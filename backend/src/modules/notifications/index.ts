@@ -22,7 +22,66 @@ const registerDeviceSchema = z.object({
   auth: z.string().optional(),
 });
 
+const uuidParamSchema = z.object({
+  id: z.string().uuid(),
+});
+
+const listNotificationsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
 export async function notificationRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/notifications', { preHandler: requireAuth }, async (request, reply) => {
+    const parsed = listNotificationsQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.code(400).send({ message: 'Invalid query parameters' });
+    }
+
+    const userId = request.authUser!.id;
+    const [items, unread_count] = await Promise.all([
+      prisma.inAppNotification.findMany({
+        where: { user_id: userId },
+        orderBy: { created_at: 'desc' },
+        take: parsed.data.limit,
+      }),
+      prisma.inAppNotification.count({
+        where: { user_id: userId, read: false },
+      }),
+    ]);
+
+    return reply.code(200).send({ items, unread_count });
+  });
+
+  app.patch('/notifications/:id/read', { preHandler: requireAuth }, async (request, reply) => {
+    const param = uuidParamSchema.safeParse(request.params);
+    if (!param.success) {
+      return reply.code(404).send({ message: 'Notification not found' });
+    }
+
+    const existing = await prisma.inAppNotification.findFirst({
+      where: { id: param.data.id, user_id: request.authUser!.id },
+    });
+    if (!existing) {
+      return reply.code(404).send({ message: 'Notification not found' });
+    }
+
+    const updated = await prisma.inAppNotification.update({
+      where: { id: existing.id },
+      data: { read: true },
+    });
+
+    return reply.code(200).send(updated);
+  });
+
+  app.post('/notifications/read-all', { preHandler: requireAuth }, async (request, reply) => {
+    const result = await prisma.inAppNotification.updateMany({
+      where: { user_id: request.authUser!.id, read: false },
+      data: { read: true },
+    });
+
+    return reply.code(200).send({ updated_count: result.count });
+  });
+
   app.get('/notifications/settings', { preHandler: requireAuth }, async (request, reply) => {
     const userId = request.authUser!.id;
     let setting = await prisma.notificationSetting.findUnique({

@@ -1,6 +1,8 @@
 import Fastify, { FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
 import { env } from './config/env.js';
 import { authRoutes } from './modules/auth/index.js';
 import { appointmentRoutes } from './modules/appointments/index.js';
@@ -15,10 +17,17 @@ export async function buildApp(deps: AppDeps = {}): Promise<FastifyInstance> {
     logger: env.NODE_ENV !== 'test',
   });
 
+  await app.register(helmet);
+
   await app.register(cors, {
     origin: env.CORS_ORIGIN,
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  });
+
+  await app.register(rateLimit, {
+    max: 100,
+    timeWindow: '1 minute',
   });
 
   await app.register(cookie);

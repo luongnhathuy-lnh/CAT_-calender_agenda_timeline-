@@ -2,7 +2,40 @@ import { NotificationSettings, RegisteredDevice } from '@/types';
 import { apiClient, IS_LIVE_API } from './apiClient';
 import { mockBackend } from './mockBackend';
 
+export interface ServerInAppNotification {
+  id: string;
+  user_id: string;
+  type: 'morning_digest' | 'reminder' | 'system';
+  title: string;
+  body: string;
+  appointment_id?: string | null;
+  read: boolean;
+  created_at: string;
+}
+
+export interface NotificationsInboxResponse {
+  items: ServerInAppNotification[];
+  unread_count: number;
+}
+
 export const notificationService = {
+  async listNotifications(limit = 20): Promise<NotificationsInboxResponse> {
+    const { data } = await apiClient.get<NotificationsInboxResponse>('/notifications', {
+      params: { limit },
+    });
+    return data;
+  },
+
+  async markNotificationRead(id: string): Promise<ServerInAppNotification> {
+    const { data } = await apiClient.patch<ServerInAppNotification>(`/notifications/${id}/read`);
+    return data;
+  },
+
+  async markAllNotificationsRead(): Promise<{ updated_count: number }> {
+    const { data } = await apiClient.post<{ updated_count: number }>('/notifications/read-all');
+    return data;
+  },
+
   async getSettings(): Promise<NotificationSettings> {
     if (!IS_LIVE_API) {
       return mockBackend.getNotificationSettings();

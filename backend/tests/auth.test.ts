@@ -125,11 +125,13 @@ describe('Auth & Profile API (FR-01, FR-06 — Test-first)', () => {
     });
     assert.equal(refreshRes.statusCode, 200);
     assert.ok(refreshRes.json().access_token);
+    const rotatedCookie = extractCookie(refreshRes.headers['set-cookie'], 'refresh_token');
+    assert.ok(rotatedCookie);
 
     const logoutRes = await app.inject({
       method: 'POST',
       url: '/api/auth/logout',
-      headers: { cookie: refreshCookie },
+      headers: { cookie: rotatedCookie },
     });
     assert.equal(logoutRes.statusCode, 204);
 
@@ -137,7 +139,7 @@ describe('Auth & Profile API (FR-01, FR-06 — Test-first)', () => {
     const afterLogoutRes = await app.inject({
       method: 'POST',
       url: '/api/auth/refresh',
-      headers: { cookie: refreshCookie },
+      headers: { cookie: rotatedCookie },
     });
     assert.equal(afterLogoutRes.statusCode, 401);
   });
@@ -217,6 +219,7 @@ describe('Auth & Profile API (FR-01, FR-06 — Test-first)', () => {
     const oldLoginRes = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
+      remoteAddress: '198.51.100.10',
       payload: { email, password },
     });
     assert.equal(oldLoginRes.statusCode, 401);
@@ -224,6 +227,7 @@ describe('Auth & Profile API (FR-01, FR-06 — Test-first)', () => {
     const newLoginRes = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
+      remoteAddress: '198.51.100.11',
       payload: { email, password: newPassword },
     });
     assert.equal(newLoginRes.statusCode, 200);

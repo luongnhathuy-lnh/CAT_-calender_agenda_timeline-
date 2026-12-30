@@ -69,7 +69,16 @@ export async function authRoutes(
 ): Promise<void> {
   const deps = opts.deps;
 
-  app.post('/auth/register', async (request, reply) => {
+  const authRateLimit = {
+    config: {
+      rateLimit: {
+        max: 5,
+        timeWindow: '1 minute',
+      },
+    },
+  };
+
+  app.post('/auth/register', authRateLimit, async (request, reply) => {
     const parsed = registerSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ message: 'Invalid registration data', issues: parsed.error.issues });
@@ -127,7 +136,7 @@ export async function authRoutes(
     });
   });
 
-  app.post('/auth/login', async (request, reply) => {
+  app.post('/auth/login', authRateLimit, async (request, reply) => {
     const parsed = loginSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ message: 'Invalid login payload' });
@@ -168,18 +177,43 @@ export async function authRoutes(
       include: { user: true },
     });
 
-    if (
-      !tokenRecord ||
-      tokenRecord.revoked_at !== null ||
-      tokenRecord.expires_at.getTime() <= Date.now()
-    ) {
+    if (!tokenRecord || tokenRecord.expires_at.getTime() <= Date.now()) {
+      clearRefreshCookie(reply);
       return reply.code(401).send({ message: 'Invalid or expired refresh token' });
     }
+
+    // Reuse detection: a previously revoked token was presented again
+    if (tokenRecord.revoked_at !== null) {
+      await prisma.refreshToken.updateMany({
+        where: { user_id: tokenRecord.user_id, revoked_at: null },
+        data: { revoked_at: new Date() },
+      });
+      clearRefreshCookie(reply);
+      return reply.code(401).send({ message: 'Refresh token reuse detected' });
+    }
+
+    const nextRawRefreshToken = generateOpaqueToken();
+    const now = new Date();
+
+    await prisma.$transaction([
+      prisma.refreshToken.update({
+        where: { id: tokenRecord.id },
+        data: { revoked_at: now },
+      }),
+      prisma.refreshToken.create({
+        data: {
+          user_id: tokenRecord.user_id,
+          token_hash: hashToken(nextRawRefreshToken),
+          expires_at: new Date(now.getTime() + REFRESH_TTL_MS),
+        },
+      }),
+    ]);
 
     const access_token = signAccessToken({
       sub: tokenRecord.user.id,
       email: tokenRecord.user.email,
     });
+    setRefreshCookie(reply, nextRawRefreshToken);
 
     return reply.code(200).send({ access_token });
   });
@@ -200,7 +234,7 @@ export async function authRoutes(
     return reply.code(204).send();
   });
 
-  app.post('/auth/forgot-password', async (request, reply) => {
+  app.post('/auth/forgot-password', authRateLimit, async (request, reply) => {
     const parsed = forgotPasswordSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ message: 'Invalid email' });

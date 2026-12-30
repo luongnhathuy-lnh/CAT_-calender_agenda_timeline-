@@ -82,18 +82,18 @@
 
 ## Phase 6 — Hardening Backend, Hiệu năng Worker & Mail/Web Push thật (`spec-backend-hardening.md`)
 
-- [ ] **T6.1 — Cập nhật Prisma Schema & Migration cho Giai đoạn 2 (`HB-03`, `HB-05`)**
+- [x] **T6.1 — Cập nhật Prisma Schema & Migration cho Giai đoạn 2 (`HB-03`, `HB-05`)**
   - Thêm `retry_count Int @default(0)` vào `reminders` và tạo bảng `in_app_notifications` (`user_id`, `type`, `title`, `body`, `appointment_id?`, `read`, `created_at`) kèm index `(user_id, read, created_at)`.
   - Chạy `npx prisma migrate dev` & `npx prisma generate`.
 
-- [ ] **T6.2 — Security Hardening: Helmet, Rate Limit & Refresh Token Rotation (`HB-01`, `HB-02`)**
+- [x] **T6.2 — Security Hardening: Helmet, Rate Limit & Refresh Token Rotation (`HB-01`, `HB-02`)**
   - **Test-first:** Test security headers, test `429` khi vượt `5 req/phút` ở `/auth/login` | `/auth/forgot-password`, và test Refresh Token Rotation (đổi cookie mới, dùng lại token cũ → `401` + thu hồi toàn bộ phiên user).
   - **Implement:** Cài `@fastify/helmet`, `@fastify/rate-limit`, cập nhật `app.ts` & `modules/auth/index.ts`.
 
-- [ ] **T6.3 — Tối ưu Worker Batch, Concurrency, Retry 3 lần & Gia hạn Rolling Window (`HB-03`)**
+- [x] **T6.3 — Tối ưu Worker Batch, Concurrency, Retry 3 lần & Gia hạn Rolling Window (`HB-03`)**
   - **Test-first:** Test rút cạn >50 reminders trong 1 tick, test retry tối đa 3 lần trước khi `failed`, test gom nhóm Morning Digest theo `(timezone, morning_summary_time)`, và test gia hạn lịch lặp `never` đủ 90 ngày tới.
   - **Implement:** Tách `rollingWindow.ts`, nâng cấp `scheduler/index.ts`.
 
-- [ ] **T6.4 — Real Mail & Web Push Transport + API Lịch sử thông báo (`HB-04`, `HB-05`)**
+- [x] **T6.4 — Real Mail & Web Push Transport + API Lịch sử thông báo (`HB-04`, `HB-05`)**
   - **Test-first:** Test `410 Gone` tự xóa `registered_devices`, test lưu `in_app_notifications` khi Worker gửi xong, test `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `POST /api/notifications/read-all`.
   - **Implement:** Cài `web-push`, tách `scheduler/transport.ts` (Nodemailer + Web Push VAPID; *lưu ý `H-03`: tạm dùng nội dung text/HTML gọn sạch, nâng cấp template chi tiết sau*), thêm routes `/api/notifications/*` vào `modules/notifications/index.ts`.

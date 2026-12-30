@@ -1,5 +1,7 @@
-import { Prisma } from '@prisma/client';
+import { Appointment, NotificationSetting, Prisma, User } from '@prisma/client';
 import { prisma } from '../../db/prisma.js';
+import { renewRollingRecurrences } from './rollingWindow.js';
+import { createRealTransport } from './transport.js';
 
 export interface PushPayload {
   userId: string;
@@ -19,17 +21,31 @@ export interface NotificationTransport {
   sendEmail(payload: EmailPayload): Promise<void>;
 }
 
-export const defaultTransport: NotificationTransport = {
-  async sendPush(payload) {
-    console.log(`[push] -> user=${payload.userId} title="${payload.title}"`);
-  },
-  async sendEmail(payload) {
-    console.log(`[email] -> to=${payload.to} subject="${payload.subject}"`);
-  },
-};
+export const defaultTransport: NotificationTransport = createRealTransport();
+
+const REMINDER_BATCH_SIZE = 50;
+const MAX_RETRY_COUNT = 3;
+const WORKER_CONCURRENCY = 10;
 
 interface ClaimedReminderRow {
   id: string;
+}
+
+async function runWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  const queue = [...items];
+  const runners = Array.from({ length: Math.min(limit, queue.length) }, async () => {
+    while (queue.length > 0) {
+      const next = queue.shift();
+      if (next !== undefined) {
+        await worker(next);
+      }
+    }
+  });
+  await Promise.all(runners);
 }
 
 function getLocalDateAndTime(date: Date, timeZone: string): { localDate: string; localTime: string } {
@@ -52,7 +68,6 @@ function getLocalDateAndTime(date: Date, timeZone: string): { localDate: string;
 }
 
 function getLocalDayUtcBounds(localDate: string, timeZone: string): { startUtc: Date; endUtc: Date } {
-  // Find UTC instant for localDate 00:00:00 and 23:59:59.999 in `timeZone`
   const [y, m, d] = localDate.split('-').map(Number);
   const approxUtc = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
   const tzString = approxUtc.toLocaleString('en-US', { timeZone });
@@ -68,95 +83,132 @@ export async function processDueReminders(
   transport: NotificationTransport,
   now: Date = new Date()
 ): Promise<number> {
-  // Atomically claim due pending reminders using FOR UPDATE SKIP LOCKED
-  const claimedIds = await prisma.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<ClaimedReminderRow[]>`
-      SELECT id
-      FROM reminders
-      WHERE status = 'pending'::"ReminderStatus"
-        AND remind_at <= ${now}
-      ORDER BY remind_at ASC
-      LIMIT 50
-      FOR UPDATE SKIP LOCKED
-    `;
+  let sentCount = 0;
+  const attemptedThisTick = new Set<string>();
 
-    if (rows.length === 0) return [];
+  // Drain all due pending reminders in batches
+  while (true) {
+    const excludeList = Array.from(attemptedThisTick);
+    const claimedIds = await prisma.$transaction(async (tx) => {
+      const rows =
+        excludeList.length > 0
+          ? await tx.$queryRaw<ClaimedReminderRow[]>`
+              SELECT id
+              FROM reminders
+              WHERE status = 'pending'::"ReminderStatus"
+                AND remind_at <= ${now}
+                AND id <> ALL(${excludeList}::uuid[])
+              ORDER BY remind_at ASC
+              LIMIT ${REMINDER_BATCH_SIZE}
+              FOR UPDATE SKIP LOCKED
+            `
+          : await tx.$queryRaw<ClaimedReminderRow[]>`
+              SELECT id
+              FROM reminders
+              WHERE status = 'pending'::"ReminderStatus"
+                AND remind_at <= ${now}
+              ORDER BY remind_at ASC
+              LIMIT ${REMINDER_BATCH_SIZE}
+              FOR UPDATE SKIP LOCKED
+            `;
 
-    const ids = rows.map((r) => r.id);
-    await tx.reminder.updateMany({
-      where: { id: { in: ids } },
-      data: { status: 'processing' },
+      if (rows.length === 0) return [];
+
+      const ids = rows.map((r) => r.id);
+      await tx.reminder.updateMany({
+        where: { id: { in: ids } },
+        data: { status: 'processing' },
+      });
+      return ids;
     });
-    return ids;
-  });
 
-  if (claimedIds.length === 0) return 0;
+    if (claimedIds.length === 0) break;
+    claimedIds.forEach((id) => attemptedThisTick.add(id));
 
-  const reminders = await prisma.reminder.findMany({
-    where: { id: { in: claimedIds } },
-    include: {
-      appointment: {
-        include: {
-          user: {
-            include: { notification_setting: true },
+    const reminders = await prisma.reminder.findMany({
+      where: { id: { in: claimedIds } },
+      include: {
+        appointment: {
+          include: {
+            user: {
+              include: { notification_setting: true },
+            },
           },
         },
       },
-    },
-  });
+    });
 
-  let sentCount = 0;
-
-  for (const rem of reminders) {
-    const appt = rem.appointment;
-    if (appt.status !== 'scheduled') {
-      await prisma.reminder.update({
-        where: { id: rem.id },
-        data: { status: 'cancelled' },
-      });
-      continue;
-    }
-
-    const user = appt.user;
-    const settings = user.notification_setting;
-    const pushAllowed = settings ? settings.push_enabled : true;
-    const emailAllowed = settings ? settings.email_enabled : true;
-
-    const title = `Reminder: ${appt.title}`;
-    const body = `Starts in ${rem.offset_minutes} minutes`;
-
-    try {
-      if ((rem.channel === 'push' || rem.channel === 'both') && pushAllowed) {
-        await transport.sendPush({
-          userId: user.id,
-          title,
-          body,
-          appointmentId: appt.id,
+    await runWithConcurrency(reminders, WORKER_CONCURRENCY, async (rem) => {
+      const appt = rem.appointment;
+      if (appt.status !== 'scheduled') {
+        await prisma.reminder.update({
+          where: { id: rem.id },
+          data: { status: 'cancelled' },
         });
-      }
-      if ((rem.channel === 'email' || rem.channel === 'both') && emailAllowed) {
-        await transport.sendEmail({
-          to: user.email,
-          subject: `[CAT] ${title}`,
-          text: body,
-        });
+        return;
       }
 
-      await prisma.reminder.update({
-        where: { id: rem.id },
-        data: { status: 'sent', sent_at: now },
-      });
-      sentCount += 1;
-    } catch {
-      await prisma.reminder.update({
-        where: { id: rem.id },
-        data: { status: 'failed' },
-      });
-    }
+      const user = appt.user;
+      const settings = user.notification_setting;
+      const pushAllowed = settings ? settings.push_enabled : true;
+      const emailAllowed = settings ? settings.email_enabled : true;
+
+      const title = `Reminder: ${appt.title}`;
+      const body = `Starts in ${rem.offset_minutes} minutes`;
+
+      try {
+        if ((rem.channel === 'push' || rem.channel === 'both') && pushAllowed) {
+          await transport.sendPush({
+            userId: user.id,
+            title,
+            body,
+            appointmentId: appt.id,
+          });
+        }
+        if ((rem.channel === 'email' || rem.channel === 'both') && emailAllowed) {
+          await transport.sendEmail({
+            to: user.email,
+            subject: `[CAT] ${title}`,
+            text: body,
+          });
+        }
+
+        await prisma.$transaction([
+          prisma.reminder.update({
+            where: { id: rem.id },
+            data: { status: 'sent', sent_at: now },
+          }),
+          prisma.inAppNotification.create({
+            data: {
+              user_id: user.id,
+              type: 'reminder',
+              title,
+              body,
+              appointment_id: appt.id,
+              read: false,
+            },
+          }),
+        ]);
+        sentCount += 1;
+      } catch {
+        const nextRetry = rem.retry_count + 1;
+        await prisma.reminder.update({
+          where: { id: rem.id },
+          data: {
+            retry_count: nextRetry,
+            status: nextRetry >= MAX_RETRY_COUNT ? 'failed' : 'pending',
+          },
+        });
+      }
+    });
+
+    if (claimedIds.length < REMINDER_BATCH_SIZE) break;
   }
 
   return sentCount;
 }
+
+type SettingWithUser = NotificationSetting & { user: User };
 
 export async function processMorningDigests(
   transport: NotificationTransport,
@@ -167,82 +219,135 @@ export async function processMorningDigests(
     include: { user: true },
   });
 
-  let sentCount = 0;
+  // Group users by (timezone, morning_summary_time) matching current local minute
+  const groups = new Map<string, { timezone: string; localDate: string; items: SettingWithUser[] }>();
 
   for (const setting of settingsList) {
-    const user = setting.user;
-    const { localDate, localTime } = getLocalDateAndTime(now, user.timezone);
+    const { localDate, localTime } = getLocalDateAndTime(now, setting.user.timezone);
+    if (localTime !== setting.morning_summary_time) continue;
 
-    if (localTime !== setting.morning_summary_time) {
-      continue;
+    const key = `${setting.user.timezone}|${localDate}`;
+    const existingGroup = groups.get(key);
+    if (existingGroup) {
+      existingGroup.items.push(setting);
+    } else {
+      groups.set(key, {
+        timezone: setting.user.timezone,
+        localDate,
+        items: [setting],
+      });
     }
+  }
 
-    const alreadyLogged = await prisma.digestDispatchLog.findUnique({
-      where: { user_id_local_date: { user_id: user.id, local_date: localDate } },
-    });
-    if (alreadyLogged) {
-      continue;
-    }
+  let sentCount = 0;
 
-    const { startUtc, endUtc } = getLocalDayUtcBounds(localDate, user.timezone);
-    const todaysAppts = await prisma.appointment.findMany({
+  for (const group of groups.values()) {
+    const groupUserIds = group.items.map((s) => s.user.id);
+
+    // Batch check already dispatched users for this local date
+    const existingLogs = await prisma.digestDispatchLog.findMany({
       where: {
-        user_id: user.id,
+        user_id: { in: groupUserIds },
+        local_date: group.localDate,
+      },
+      select: { user_id: true },
+    });
+    const dispatchedSet = new Set(existingLogs.map((l) => l.user_id));
+
+    const pendingItems = group.items.filter((s) => !dispatchedSet.has(s.user.id));
+    if (pendingItems.length === 0) continue;
+
+    const pendingUserIds = pendingItems.map((s) => s.user.id);
+    const { startUtc, endUtc } = getLocalDayUtcBounds(group.localDate, group.timezone);
+
+    // Batch query all scheduled appointments for this timezone group
+    const groupAppts = await prisma.appointment.findMany({
+      where: {
+        user_id: { in: pendingUserIds },
         status: 'scheduled',
         start_time: { gte: startUtc, lte: endUtc },
       },
       orderBy: { start_time: 'asc' },
     });
 
-    if (todaysAppts.length === 0) {
+    const apptsByUser = new Map<string, Appointment[]>();
+    for (const appt of groupAppts) {
+      const list = apptsByUser.get(appt.user_id);
+      if (list) list.push(appt);
+      else apptsByUser.set(appt.user_id, [appt]);
+    }
+
+    await runWithConcurrency(pendingItems, WORKER_CONCURRENCY, async (setting) => {
+      const user = setting.user;
+      const todaysAppts = apptsByUser.get(user.id) ?? [];
+
+      if (todaysAppts.length === 0) {
+        try {
+          await prisma.digestDispatchLog.create({
+            data: {
+              user_id: user.id,
+              local_date: group.localDate,
+              channel: 'none',
+              status: 'skipped_empty',
+            },
+          });
+        } catch (err) {
+          if (
+            err instanceof Prisma.PrismaClientKnownRequestError &&
+            (err.code === 'P2002' || err.code === 'P2003')
+          ) {
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      const summaryLines = todaysAppts.map((a) => `- ${a.title}`).join('\n');
+      const title = `Morning Digest (${group.localDate})`;
+      const body = `You have ${todaysAppts.length} appointment(s) today:\n${summaryLines}`;
+
+      const channels: string[] = [];
+      if (setting.push_enabled) {
+        await transport.sendPush({ userId: user.id, title, body });
+        channels.push('push');
+      }
+      if (setting.email_enabled) {
+        await transport.sendEmail({ to: user.email, subject: `[CAT] ${title}`, text: body });
+        channels.push('email');
+      }
+
       try {
-        await prisma.digestDispatchLog.create({
-          data: {
-            user_id: user.id,
-            local_date: localDate,
-            channel: 'none',
-            status: 'skipped_empty',
-          },
-        });
+        await prisma.$transaction([
+          prisma.digestDispatchLog.create({
+            data: {
+              user_id: user.id,
+              local_date: group.localDate,
+              channel: channels.join('+') || 'none',
+              status: 'sent',
+            },
+          }),
+          prisma.inAppNotification.create({
+            data: {
+              user_id: user.id,
+              type: 'morning_digest',
+              title,
+              body,
+              read: false,
+            },
+          }),
+        ]);
+        sentCount += 1;
       } catch (err) {
-        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-          continue;
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          (err.code === 'P2002' || err.code === 'P2003')
+        ) {
+          return;
         }
         throw err;
       }
-      continue;
-    }
-
-    const summaryLines = todaysAppts.map((a) => `- ${a.title}`).join('\n');
-    const title = `Morning Digest (${localDate})`;
-    const body = `You have ${todaysAppts.length} appointment(s) today:\n${summaryLines}`;
-
-    const channels: string[] = [];
-    if (setting.push_enabled) {
-      await transport.sendPush({ userId: user.id, title, body });
-      channels.push('push');
-    }
-    if (setting.email_enabled) {
-      await transport.sendEmail({ to: user.email, subject: `[CAT] ${title}`, text: body });
-      channels.push('email');
-    }
-
-    try {
-      await prisma.digestDispatchLog.create({
-        data: {
-          user_id: user.id,
-          local_date: localDate,
-          channel: channels.join('+') || 'none',
-          status: 'sent',
-        },
-      });
-      sentCount += 1;
-    } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        continue;
-      }
-      throw err;
-    }
+    });
   }
 
   return sentCount;
@@ -254,4 +359,8 @@ export async function runSchedulerTick(
 ): Promise<void> {
   await processDueReminders(transport, now);
   await processMorningDigests(transport, now);
+  // Once per day at 00:00 UTC, extend rolling 90-day recurring series
+  if (now.getUTCHours() === 0 && now.getUTCMinutes() === 0) {
+    await renewRollingRecurrences(now);
+  }
 }

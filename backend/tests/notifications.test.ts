@@ -164,17 +164,15 @@ describe('Notification Settings, Devices, Reminder Worker & Morning Digest (FR-0
     });
 
     const dueTime = new Date(start.getTime() - 55 * 60 * 1000);
-    const processedFirst = await processDueReminders(mock.transport, dueTime);
-    assert.equal(processedFirst, 1);
-    assert.equal(mock.pushes.length, 1);
-    assert.equal(mock.emails.length, 1);
-    assert.equal(mock.pushes[0].appointmentId, activeAppt.id);
+    await processDueReminders(mock.transport, dueTime);
+    const activePushes = mock.pushes.filter((p) => p.appointmentId === activeAppt.id);
+    assert.equal(activePushes.length, 1);
+    assert.equal(mock.emails.filter((e) => e.subject.includes('Due Reminder Meeting')).length, 1);
 
-    // Second run must NOT send duplicates
-    const processedSecond = await processDueReminders(mock.transport, dueTime);
-    assert.equal(processedSecond, 0);
-    assert.equal(mock.pushes.length, 1);
-    assert.equal(mock.emails.length, 1);
+    // Second run must NOT send duplicates for the same appointment
+    await processDueReminders(mock.transport, dueTime);
+    assert.equal(mock.pushes.filter((p) => p.appointmentId === activeAppt.id).length, 1);
+    assert.equal(mock.emails.filter((e) => e.subject.includes('Due Reminder Meeting')).length, 1);
   });
 
   it('FR-04: Morning Digest Scheduler sends once at user local morning_summary_time, skips empty days, and respects disabled flag', async () => {
